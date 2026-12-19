@@ -45,7 +45,8 @@ Checked on omp 19.8.4 in a terminal, on omp's source at `main` and at the tag `v
 - omp skips an extension command named after a built-in command (`getRegisteredCommands` in `extensions/runner.ts`). The reason goes to a diagnostics list that no code in `packages/coding-agent/src` reads at this version, and to the log only when there is no UI. `pi.getCommands()` leaves the built-in commands out, so it cannot tell which names are taken. `BUILTIN_SLASH_COMMAND_RESERVED_NAMES` from `@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry` holds the built-in names and their aliases, and omp passes that set to `getRegisteredCommands` itself.
 - A registered command's handler receives a context with `ui.notify`. It cannot dispatch a built-in command either.
 - `ctx.ui.getEditorComponent` does not exist in omp. `setEditorComponent` survives only in the text of a migration error.
-- `omp install <path>` links a local package. Before it enables any package, omp imports every manifest entry and initializes it against a throwaway surface.
+- `omp install <path>` links a local package and does not load it. An npm or Git install validates the package before it enables it: omp imports every manifest entry and runs its factory against a throwaway surface (`#validateInstalledExtensions` in `extensibility/plugins/manager.ts`). omp's settings are not initialized at that point, so reading `pi.pi.settings`, the `settings` proxy of `config/settings.ts`, throws "Settings not initialized". `isSettingsInitialized()` from `@oh-my-pi/pi-coding-agent/config/settings` tells that state. `register` and `lookup` only touch the registry and do not need settings.
+- `omp install name@file:<tarball>` goes through the npm path, validation included, so a tarball from `npm pack` tests a real install without publishing.
 - `omp install <name>` with a bare name installs from npm (`classifyInstallTarget`, `plugin-manager-installer-plumbing.md`).
 - `omp install` also takes `github:org/repo#ref` and full Git URLs with a `#ref` (`plugins.mdx`). It runs `bun install <spec>` with the Bun embedded in omp, 1.4.5 at this version (`plugin-manager-installer-plumbing.md`). For a Git spec Bun puts the whole repository tree into `node_modules`, and `files` in `package.json` filters nothing. An npm package carries what `files` lists.
 - `omp plugin upgrade <name>` moves an npm plugin to its latest published version and fetches a Git plugin again at the ref it was installed with (`plugins.mdx`). A tag stays where it is, and an install without a ref follows the default branch. `omp update --plugins` upgrades marketplace plugins only.
@@ -102,7 +103,7 @@ The menu follows the aliases of the moment omp started. An alias added later wor
 ### Code
 
 - `src/aliases.ts`: pure functions without omp imports. `expandAlias(text, aliases)` rewrites the input, `aliasCommands(aliases, reserved)` lists the aliases to register as commands.
-- `src/index.ts`: the omp extension. Registers the setting and the alias commands, reads the setting and rewrites in `input`.
+- `src/index.ts`: the omp extension. Registers the setting and the alias commands, reads the setting and rewrites in `input`. While settings are not initialized, as in the install check, it registers no alias commands.
 - `package.json`: what omp needs to load the package, `name`, `version` and `omp.extensions`, and what the npm package needs: `files` with the two source files, and `repository` with the exact GitHub URL, which trusted publishing requires to match the repository.
 - `scripts/publish.sh`: the `publish` task. It publishes the version in `package.json` unless npm already has it. Only npm's E404 counts as not published, any other failure stops the release.
 
@@ -129,10 +130,11 @@ The first version, 0.1.0, is published by hand with `npm login` and `mise run pu
 - An alias added while omp ran was not in the menu, and `/yy live` with it ran `/annotate live`. After `x` was removed while omp ran, bare `/x` showed the handler's warning.
 - `omp config set` of another key kept the block in the file, and `omp install` accepted the GitHub specs in a dry run. Both were checked on the first version of the code and not repeated.
 - The terminal checks above ran with a `package.json` that also had a `scripts` entry, since removed. With the current one, `omp install` linked the clone into a fresh profile and `omp plugin list` showed `omp-command-aliases@0.1.0`.
+- A real install of the first commit from GitHub failed validation with "Settings not initialized". `omp install omp-command-aliases@file:<tarball>` with a tarball from `npm pack` of that commit failed the same way in a fresh profile. With the settings check in the factory, the same install of a new tarball printed "Installed omp-command-aliases@0.1.0". In that profile, omp started without an extension error on screen or in its log, `/a "note"` opened the Annotate Text overlay, and typing `/a` showed the row `a  Alias for /annotate` on top, where Enter opened the annotate picker.
 
 ## Not verified
 
-- A real install from npm and from GitHub, pinned to a tag or following `master`, and `omp plugin upgrade` of each. Nothing is published or pushed yet.
+- A real install from npm and from GitHub with the settings check, pinned to a tag or following `master`, and `omp plugin upgrade` of each. The fix was checked with a local tarball install only.
 - npm trusted publishing and the release workflow, until the first release that CI publishes, the one after 0.1.0.
 - RPC, `omp -p` and ACP sessions, so also the handler's warning there.
 - The factory running again for a session bound in the same thread, such as a clone. `lookup` before `register` guards the setting, and nothing here exercised it.

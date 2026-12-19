@@ -1,6 +1,7 @@
 // omp extension: slash command aliases from the `commandAliases` setting. README.md has the configuration.
 import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
 import { lookup, register, type AnySetting } from "@oh-my-pi/pi-coding-agent/config/registry";
+import { isSettingsInitialized } from "@oh-my-pi/pi-coding-agent/config/settings";
 import { BUILTIN_SLASH_COMMAND_RESERVED_NAMES } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
 import { aliasCommands, expandAlias } from "./aliases.ts";
 
@@ -14,7 +15,10 @@ export default function commandAliases(pi: ExtensionAPI) {
 
 	// A registered alias is listed in the `/` menu, so Enter on a bare alias submits it as typed and the input hook
 	// below rewrites it. Built-in names are left out, omp would skip them. Aliases added later are listed after a restart.
-	const commands = aliasCommands(setting.get(pi.pi.settings) as Aliases, BUILTIN_SLASH_COMMAND_RESERVED_NAMES);
+	// `omp install` runs this factory to validate the package before omp's settings exist, and reading them then throws:
+	// there are no aliases to list in that case.
+	const aliases = isSettingsInitialized() ? (setting.get(pi.pi.settings) as Aliases) : {};
+	const commands = aliasCommands(aliases, BUILTIN_SLASH_COMMAND_RESERVED_NAMES);
 	for (const { name, target } of commands) {
 		pi.registerCommand(name, {
 			description: `Alias for /${target}`,
