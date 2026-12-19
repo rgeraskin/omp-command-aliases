@@ -1,7 +1,7 @@
 {
 	"name": "omp-command-aliases",
 	"version": "0.1.1",
-	"description": "Slash command aliases for oh-my-pi: /a runs /annotate, configured in omp's own settings",
+	"description": "Slash command aliases for oh-my-pi, set in omp's own config. For example, `a: annotate` makes /a run /annotate.",
 	"license": "MIT",
 	"type": "module",
 	"omp": {

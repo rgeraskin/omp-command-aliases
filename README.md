@@ -1,6 +1,6 @@
 # omp-command-aliases
 
-Short aliases for the slash commands of [oh-my-pi](https://omp.sh) (omp), configured in omp's own settings. `/a "note"` runs `/annotate "note"`, and `/th max` runs `/effort max`. An alias reaches any command omp has, built-in commands included.
+Short aliases for the slash commands of [oh-my-pi](https://omp.sh) (omp), which you define yourself in omp's own settings. The extension ships none: with `a: annotate` and `th: effort` in your config, `/a "note"` runs `/annotate "note"` and `/th max` runs `/effort max`. An alias reaches any command omp has, built-in commands included.
 
 omp has no aliases of its own. A command file in `~/.omp/agent/commands/` cannot take the name of a built-in command, and its body only becomes a prompt for the model. The alias packages written for Pi wrap an editor API that omp does not have.
 
