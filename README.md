@@ -17,7 +17,7 @@ omp install omp-command-aliases
 Or from GitHub, pinned to a release tag:
 
 ```
-omp install 'github:rgeraskin/omp-command-aliases#v0.1.0'
+omp install 'github:rgeraskin/omp-command-aliases#v0.1.1'
 ```
 
 An install pinned to a tag stays on that tag, and `omp plugin upgrade omp-command-aliases` only fetches the same tag again. For a newer release, run `omp install` again with its tag. Both ways install the same code, because each version on npm is published from the commit its tag points to.
@@ -77,7 +77,7 @@ omp install <clone of this repository>
 
 `src/aliases.ts` is plain functions without omp imports and is covered by the tests. `src/index.ts` wires them to omp and is checked by running omp in a terminal, on omp 19.8.4.
 
-A release is a tag `v<version>` on `master`, and CI publishes it to npm through npm trusted publishing, without a token. A version already on npm is skipped. The first version, 0.1.0, is published once by hand with `npm login` and `mise run publish`, because the trusted publisher is set up in the settings of a package already on npmjs.com. There it names the user `rgeraskin`, the repository `omp-command-aliases` and the workflow `release.yml`.
+A release is a tag `v<version>` on `master`, and CI publishes it to npm through npm trusted publishing, without a token. A version already on npm is skipped. The first version, 0.1.0, was published once by hand with `npm login` and `mise run publish`, because the trusted publisher is set up in the settings of a package already on npmjs.com. There it names the user `rgeraskin`, the repository `omp-command-aliases` and the workflow `release.yml`.
 
 - [Design](docs/design.md)
 - [Architecture decisions](docs/adr/README.md)
