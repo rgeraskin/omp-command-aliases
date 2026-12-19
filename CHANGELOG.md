@@ -6,11 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-20
+
+### Changed
+
+- When an omp update moves or renames an omp part the extension relies on, omp still starts, everything that does not depend on that part keeps working, and one warning names what changed and where to report it.
+
 ## [0.1.0] - 2026-12-20
 
 ### Added
 
 - Initial release.
 
-[Unreleased]: https://github.com/rgeraskin/omp-command-aliases/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/rgeraskin/omp-command-aliases/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/rgeraskin/omp-command-aliases/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/rgeraskin/omp-command-aliases/releases/tag/v0.1.0

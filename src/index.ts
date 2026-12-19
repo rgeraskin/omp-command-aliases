@@ -1,25 +1,71 @@
 // omp extension: slash command aliases from the `commandAliases` setting. README.md has the configuration.
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
-import { lookup, register, type AnySetting } from "@oh-my-pi/pi-coding-agent/config/registry";
-import { isSettingsInitialized } from "@oh-my-pi/pi-coding-agent/config/settings";
-import { BUILTIN_SLASH_COMMAND_RESERVED_NAMES } from "@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry";
+import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { aliasCommands, expandAlias } from "./aliases.ts";
+import { type AliasSetting, type Part, loadHost, readAliases, warningText } from "./host.ts";
 
 const SETTING = "commandAliases";
 
-type Aliases = Readonly<Record<string, string>>;
+export default async function commandAliases(pi: ExtensionAPI) {
+	const missing: Part[] = [];
+	let reported = 0;
+	// once per part: at session start for what failed to load, and later for a read that fails while omp runs
+	const warn = (ctx: ExtensionContext) => {
+		if (missing.length === reported || !ctx.hasUI) return;
+		reported = missing.length;
+		try {
+			ctx.ui.notify(warningText(missing), "warning");
+		} catch {
+			// the warning must not break the input it is shown for
+		}
+	};
+	let setting: AliasSetting | undefined;
+	const settingsScope = () => pi.pi.settings;
 
-export default function commandAliases(pi: ExtensionAPI) {
-	// lookup first: the factory runs again for every session bound in this thread
-	const setting: AnySetting = lookup(SETTING) ?? register({ id: SETTING, type: "record", default: {} });
+	// registered before anything is loaded, so the hook is there whatever the imports do
+	pi.on("session_start", (_event, ctx) => warn(ctx));
+	pi.on("input", (event, ctx) => {
+		if (!setting) return undefined;
+		// read on every input: omp caches the value per settings revision, so edits apply at once
+		const aliases = readAliases(setting, settingsScope);
+		if (!aliases) {
+			setting = undefined;
+			missing.push("settingsRead");
+			warn(ctx);
+			return undefined;
+		}
+		const text = expandAlias(event.text, aliases);
+		return text === event.text ? undefined : { text };
+	});
+
+	// omp awaits the factory, in a session and in the install check alike. None of these modules is documented for
+	// extensions, so each may be gone in another omp version.
+	const host = await loadHost(
+		{
+			registry: () => import("@oh-my-pi/pi-coding-agent/config/registry"),
+			settings: () => import("@oh-my-pi/pi-coding-agent/config/settings"),
+			builtins: () => import("@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry"),
+		},
+		SETTING,
+	);
+	missing.push(...host.missing);
+	setting = host.setting;
+	// `omp install` runs this factory before omp's settings exist: there are no aliases to list then
+	if (!setting || !host.settingsReady()) return;
+	if (typeof pi.registerCommand !== "function") {
+		missing.push("registerCommand");
+		return;
+	}
 
 	// A registered alias is listed in the `/` menu, so Enter on a bare alias submits it as typed and the input hook
-	// below rewrites it. Built-in names are left out, omp would skip them. Aliases added later are listed after a restart.
-	// `omp install` runs this factory to validate the package before omp's settings exist, and reading them then throws:
-	// there are no aliases to list in that case.
-	const aliases = isSettingsInitialized() ? (setting.get(pi.pi.settings) as Aliases) : {};
-	const commands = aliasCommands(aliases, BUILTIN_SLASH_COMMAND_RESERVED_NAMES);
-	for (const { name, target } of commands) {
+	// rewrites it. Built-in names are left out, and when this omp no longer exports them omp skips those names itself.
+	// Aliases added later are listed after a restart.
+	const aliases = readAliases(setting, settingsScope);
+	if (!aliases) {
+		setting = undefined;
+		missing.push("settingsRead");
+		return;
+	}
+	for (const { name, target } of aliasCommands(aliases, host.reserved ?? new Set())) {
 		pi.registerCommand(name, {
 			description: `Alias for /${target}`,
 			// reached only where the input hook did not rewrite: omp -p, ACP, or an alias removed while omp runs
@@ -28,10 +74,4 @@ export default function commandAliases(pi: ExtensionAPI) {
 			},
 		});
 	}
-
-	pi.on("input", event => {
-		// read on every input: omp caches the value per settings revision, so edits apply at once
-		const text = expandAlias(event.text, setting.get(pi.pi.settings) as Aliases);
-		return text === event.text ? undefined : { text };
-	});
 }

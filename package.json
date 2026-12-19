@@ -1,13 +1,13 @@
 {
 	"name": "omp-command-aliases",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"description": "Slash command aliases for oh-my-pi: /a runs /annotate, configured in omp's own settings",
 	"license": "MIT",
 	"type": "module",
 	"omp": {
 		"extensions": ["./src/index.ts"]
 	},
-	"files": ["src/index.ts", "src/aliases.ts"],
+	"files": ["src/index.ts", "src/aliases.ts", "src/host.ts"],
 	"keywords": ["omp", "oh-my-pi", "omp-package", "extension", "aliases", "slash-commands"],
 	"repository": {
 		"type": "git",
