@@ -1,0 +1,151 @@
+# Design
+
+## Intent
+
+Type short aliases for omp's slash commands, built-in ones included, and keep them where the rest of omp's settings are: in `config.yml`, global and per project.
+
+## Goals, non-goals, anti-goals
+
+Goals
+
+- An alias reaches a built-in command, with the arguments typed after it.
+- A bare alias runs its target, so it is listed in omp's `/` menu with a description that names the target.
+- Aliases live in omp's settings files. A project overrides single aliases, and edits apply while omp runs.
+- No second config file and no command of its own to manage aliases.
+- Installed with `omp install`, from npm by its short name or from GitHub pinned to a tag, the same code either way.
+- The real package owns its name on npm, so nobody else can publish a look-alike under it.
+
+Non-goals
+
+- Aliases in `omp -p` and in ACP sessions.
+- Typed arguments replacing a target's own arguments. They are appended.
+
+Anti-goals
+
+- Wrapping or replacing omp's editor. The Pi packages do that, and omp's internals are not theirs.
+- A second command dispatcher. omp keeps deciding what a command does.
+
+## What omp offers an extension
+
+Checked on omp 19.8.4 in a terminal, on omp's source at `main` and at the tag `v19.8.4`, and in its documentation at that tag (2026-12-19 and 2026-12-20).
+
+- omp looks up its built-in commands before a prompt reaches the session. A command file never takes a built-in's name, and its body is a prompt for the model, whatever slash command it names.
+- `pi.sendUserMessage` submits text without command dispatch, so an extension command cannot forward to a built-in one.
+- The `input` hook runs when input is submitted, before omp interprets commands. It fires for input typed in a terminal and for RPC prompts, not for `omp -p` or ACP. A handler can return a replacement `text`. In `input-controller.ts` the hook runs before `executeBuiltinSlashCommand`.
+- `register` and `lookup` are exported from `@oh-my-pi/pi-coding-agent/config/registry`. A record setting registered by an extension reads the settings layers omp has already loaded.
+- omp keeps the keys it does not know in a settings file and writes them back on its own saves. The block is intact before the extension registers the setting, and it survives `omp config set` of another key.
+- Record settings deep-merge between layers. A project file overrides single aliases of the global one.
+- `setting.listen` fires when omp reloads the settings files.
+- `omp config get` and `omp config set` reject the key. The CLI loads no extensions.
+- The transcript shows the expanded command, not the alias.
+- `/reload` does not import extension modules again.
+- For a bare `/name`, Enter runs the match omp's autocomplete highlights, before the hook sees the input. A name followed by a space and more text is submitted as typed.
+- An exact name match scores 1000 in the menu and a prefix match 900 (`scoreCommandTextMatch` in `autocomplete/autocomplete.ts`). A command an extension registers with `pi.registerCommand` is listed in the menu, so a bare alias registered as a command is highlighted first and Enter submits it as typed.
+- The menu is built from the registered commands when omp starts and when omp itself refreshes it. `registerCommand` only adds to the extension's command map, and an extension has no call that rebuilds the menu.
+- omp skips an extension command named after a built-in command (`getRegisteredCommands` in `extensions/runner.ts`). The reason goes to a diagnostics list that no code in `packages/coding-agent/src` reads at this version, and to the log only when there is no UI. `pi.getCommands()` leaves the built-in commands out, so it cannot tell which names are taken. `BUILTIN_SLASH_COMMAND_RESERVED_NAMES` from `@oh-my-pi/pi-coding-agent/slash-commands/builtin-registry` holds the built-in names and their aliases, and omp passes that set to `getRegisteredCommands` itself.
+- A registered command's handler receives a context with `ui.notify`. It cannot dispatch a built-in command either.
+- `ctx.ui.getEditorComponent` does not exist in omp. `setEditorComponent` survives only in the text of a migration error.
+- `omp install <path>` links a local package. Before it enables any package, omp imports every manifest entry and initializes it against a throwaway surface.
+- `omp install <name>` with a bare name installs from npm (`classifyInstallTarget`, `plugin-manager-installer-plumbing.md`).
+- `omp install` also takes `github:org/repo#ref` and full Git URLs with a `#ref` (`plugins.mdx`). It runs `bun install <spec>` with the Bun embedded in omp, 1.4.5 at this version (`plugin-manager-installer-plumbing.md`). For a Git spec Bun puts the whole repository tree into `node_modules`, and `files` in `package.json` filters nothing. An npm package carries what `files` lists.
+- `omp plugin upgrade <name>` moves an npm plugin to its latest published version and fetches a Git plugin again at the ref it was installed with (`plugins.mdx`). A tag stays where it is, and an install without a ref follows the default branch. `omp update --plugins` upgrades marketplace plugins only.
+- omp loads a plugin from `package.json`: its `name`, its `version` and the `omp.extensions` entries.
+
+## Approaches considered
+
+1. A JSON file of the extension's own, as the Pi packages do. A second place that configures omp, no merge with a project file, and no reload while omp runs.
+2. `registerCommand` for each alias, forwarding through `sendUserMessage`. In omp that call skips command dispatch, so a built-in command is never reached.
+3. Wrapping the editor, as the Pi packages do. omp has no `getEditorComponent`.
+4. A setting the extension registers in omp's registry, rewritten in the `input` hook. Chosen.
+5. In addition to 4, every alias registered as a command, so the `/` menu lists it and a bare alias runs its target. Chosen.
+6. Shipping from GitHub tags only. No npm account, but the short name on npm stays free for a look-alike that `omp install omp-command-aliases` would find.
+7. npm with an access token in a repository secret. A long-lived secret that can publish the package.
+8. A single publish by hand to hold the name on npm, left to go stale.
+9. npm through trusted publishing from a tag, plus the same tags on GitHub. Chosen.
+
+[ADR 0001](adr/0001-aliases-in-omp-settings-listed-as-commands-shipped-on-npm-and-github.md) records 4, 5 and 9 and their alternatives.
+
+## Design
+
+### Where aliases live
+
+| File | Holds |
+|---|---|
+| `~/.omp/agent/config.yml` | the `commandAliases` block |
+| `<project>/.omp/config.yml` | aliases added or repointed for one project |
+
+omp reads the project file only when its working directory has a non-empty `.omp/`. It does not walk up.
+
+### What is rewritten
+
+| Input | Result |
+|---|---|
+| `/a "note"` with `a: annotate` | `/annotate "note"` |
+| `/a "note"` with `a: /annotate` or `/a: annotate` | `/annotate "note"` |
+| `/th max` with `th: effort` | `/effort max` |
+| `/ex session.html` with `ex: export --themes` | `/export --themes session.html` |
+| `/ab`, `look at /a`, `/constructor`, `//a` | unchanged |
+| `/a` with `a: ""`, `a: "/"` or `a: 3` | unchanged |
+
+Only a slash command at the very start of the input is rewritten. The name ends at the first whitespace and does not start with a slash. A key may be written with a leading slash, `/a` is the alias `a`, and when both spellings are present the plain `a` wins. A leading slash on the target is dropped. The target may carry its own arguments, and what was typed after the alias follows them. Nothing is rewritten twice, so an alias cannot point at another alias.
+
+### When it applies
+
+The extension registers the setting when omp loads it. In the `input` hook it reads the aliases with `setting.get`, which omp caches per settings revision, rewrites the text and returns the replacement. omp then dispatches the replacement as if it was typed, built-in commands included. Reading on every input keeps edits live without a listener: a listener on omp's global settings would outlive the session, and the factory runs again for every session bound in the thread.
+
+When omp loads it, the extension also registers every alias as a command with the description "Alias for /target", so the `/` menu lists it. Typing a bare alias highlights its row by exact match, Enter submits it as typed, and the hook rewrites it before omp looks for a command. An alias named after a built-in command is not registered, omp would skip it. Bare, it already wins the menu through the built-in's row, and the hook rewrites it the same way.
+
+The command's handler runs only where the hook did not rewrite: in `omp -p`, in ACP, or for an alias removed while omp runs. It shows a warning that the alias was not expanded and does nothing else.
+
+The menu follows the aliases of the moment omp started. An alias added later works at once with an argument, and bare after a restart.
+
+### Code
+
+- `src/aliases.ts`: pure functions without omp imports. `expandAlias(text, aliases)` rewrites the input, `aliasCommands(aliases, reserved)` lists the aliases to register as commands.
+- `src/index.ts`: the omp extension. Registers the setting and the alias commands, reads the setting and rewrites in `input`.
+- `package.json`: what omp needs to load the package, `name`, `version` and `omp.extensions`, and what the npm package needs: `files` with the two source files, and `repository` with the exact GitHub URL, which trusted publishing requires to match the repository.
+- `scripts/publish.sh`: the `publish` task. It publishes the version in `package.json` unless npm already has it. Only npm's E404 counts as not published, any other failure stops the release.
+
+### How it ships
+
+A release is a tag `v<version>` on `master`. CI runs the tests on every push to `master` and on pull requests. On a tag, `release.yml` runs the tests, checks that the tag matches `package.json` and publishes the version to npm through npm trusted publishing, without a token. npm adds a provenance statement on its own.
+
+The first version, 0.1.0, is published by hand with `npm login` and `mise run publish`, because the trusted publisher is set up in the settings of a package already on npm. Its settings name the user `rgeraskin`, the repository `omp-command-aliases` and the workflow `release.yml`. The tag `v0.1.0` is pushed as well, and the workflow skips the publish because the version is already there.
+
+`omp install omp-command-aliases` installs the latest version from npm. `omp install 'github:rgeraskin/omp-command-aliases#v<version>'` installs a release from GitHub and stays on it, and `omp install github:rgeraskin/omp-command-aliases` follows `master`.
+
+## Verification
+
+- `mise run test`: 18 tests on `src/aliases.ts`. `actionlint`, with `shellcheck` on the path, finds nothing in the two workflows, and `shellcheck` finds nothing in `scripts/publish.sh`.
+- `npm pack --dry-run` lists LICENSE, README.md, package.json, src/aliases.ts and src/index.ts.
+- `scripts/publish.sh --dry-run`, run against a scratch `package.json` each time: for a version that is on npm it printed that it skips the publish and exited 0. For a missing version of an existing package and for a package that does not exist, `npm view` failed with E404 and the script went on to `npm publish --dry-run`. With the registry pointed at a closed local port it printed npm's connection error and "failed with something other than a 404, not publishing", and exited 1.
+- The Bun embedded in omp 19.8.4 (`BUN_BE_BUN=1 omp install`, in a scratch folder) installed a public GitHub package that declares `files` from its `github:` spec, and put the whole repository tree into `node_modules`, tests and dotfiles included. A `git+file:` install of this clone did the same. `omp install` itself rejects a `git+file:` spec, so the Git path of `omp install` was not run on this package.
+- Scratch omp profiles, omp 19.8.4 in a terminal under tmux, with no model configured. `omp install` linked the clone into a fresh profile and `omp plugin list` showed it. omp started without an extension error on screen or in the profile's log.
+- `/a "hello"` opened the Annotate Text overlay with `a: annotate`, and again after a restart with `a: /annotate`.
+- Edits to the profile's `config.yml` while omp ran: after `effort: annotate` was added, `/effort max` ran `/annotate max`. The same happened with the key written `/effort`. With the alias removed again, `/effort max` was the built-in command once more.
+- A bare alias, `x: annotate`, before aliases were registered as commands: the menu highlighted `extended-context` and Enter ran it. Afterwards the menu showed the row `x  Alias for /annotate` on top, and Enter opened the annotate picker. `/x "note"` still opened the overlay.
+- `/an: /annotate nofile` used bare: the menu showed `an  Alias for /annotate nofile`, and Enter ran `/annotate nofile`.
+- `hotkeys: context`: the menu showed only the built-in `hotkeys` row, and Enter ran `/context`. Nothing about a conflict was on screen or in the log, although that diagnostic would not have been shown in a terminal either.
+- An alias added while omp ran was not in the menu, and `/yy live` with it ran `/annotate live`. After `x` was removed while omp ran, bare `/x` showed the handler's warning.
+- `omp config set` of another key kept the block in the file, and `omp install` accepted the GitHub specs in a dry run. Both were checked on the first version of the code and not repeated.
+- The terminal checks above ran with a `package.json` that also had a `scripts` entry, since removed. With the current one, `omp install` linked the clone into a fresh profile and `omp plugin list` showed `omp-command-aliases@0.1.0`.
+
+## Not verified
+
+- A real install from npm and from GitHub, pinned to a tag or following `master`, and `omp plugin upgrade` of each. Nothing is published or pushed yet.
+- npm trusted publishing and the release workflow, until the first release that CI publishes, the one after 0.1.0.
+- RPC, `omp -p` and ACP sessions, so also the handler's warning there.
+- The factory running again for a session bound in the same thread, such as a clone. `lookup` before `register` guards the setting, and nothing here exercised it.
+- A user profile with the new code. The checks ran in scratch profiles only.
+- omp versions other than 19.8.4.
+
+## Calls made along the way
+
+1. The setting is `commandAliases`, a top-level block, not a file of the extension's own.
+2. Typed arguments are appended after the target's own.
+3. An alias with an empty or non-string target is ignored without a warning.
+4. An alias may take the name of a built-in command.
+5. Aliases are registered as commands once, when omp loads the extension. A new alias reaches the menu after a restart.
+6. The command handler of an alias only warns. It cannot run the target where the hook does not run.
+7. The package ships on npm through trusted publishing and from the same tags on GitHub. The npm name is held by the real package.
+8. The first version is published by hand, and the workflow skips a version that npm already has.
