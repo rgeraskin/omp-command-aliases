@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Loads the extension into the omp on PATH in RPC mode, without a model call. `mise run check-omp` puts the latest omp
-# release there. Fails unless the extension loaded, found every part of omp it relies on (src/host.ts), read the aliases
-# from both the global and the project settings, registered them as commands, and an alias sent as a prompt was
-# rewritten to the command it stands for.
+# Installs the latest omp release through mise and loads the extension into it in RPC mode, without a model call.
+# Fails unless the extension loaded, found every part of omp it relies on (src/host.ts), read the aliases from both the
+# global and the project settings, registered them as commands, and an alias sent as a prompt was rewritten to the
+# command it stands for. OMP_VERSION=<x.y.z> tests that version instead.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -50,10 +50,33 @@ rpc() {
 # has TEXT MESSAGE: fails with MESSAGE unless omp's RPC output has TEXT
 has() { grep -qF "$1" "$work/out" || fail "$2"; }
 
-# a mise shim means no omp from the task: it would run whatever omp mise or PATH falls back to, if any
-omp=$(command -v omp) || fail "no omp on PATH: run this as mise run check-omp"
-case $omp in */shims/omp) fail "omp on PATH is the mise shim $omp: run this as mise run check-omp" ;; esac
-echo "omp: $omp, $("$omp" --version)"
+# The omp to test: OMP_VERSION when it is set, otherwise the latest release on GitHub, which leaves out drafts and
+# prereleases. It is resolved here, not by mise, because mise's `latest` is the newest version already installed and
+# would keep a check that runs where omp is cached on an old version.
+if [[ -n ${OMP_VERSION:-} ]]; then
+	version=$OMP_VERSION
+	echo "omp version: $version, from OMP_VERSION"
+else
+	auth=()
+	[[ -n ${GITHUB_TOKEN:-} ]] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+	release=$(curl -fsS --retry 2 -H "Accept: application/vnd.github+json" ${auth[@]+"${auth[@]}"} \
+		https://api.github.com/repos/can1357/oh-my-pi/releases/latest) ||
+		fail "could not get the latest omp release from GitHub"
+	tag=$(node -e '
+		const release = JSON.parse(require("fs").readFileSync(0, "utf8"));
+		if (release.draft || release.prerelease || typeof release.tag_name !== "string") process.exit(1);
+		process.stdout.write(release.tag_name);
+	' <<<"$release") || fail "GitHub's answer for the latest omp release has no tag of a published release"
+	version=${tag#v}
+	echo "omp version: $version, from the latest release on GitHub, $tag"
+fi
+[[ $version =~ ^[0-9]+(\.[0-9]+)*$ ]] || fail "omp version $version is not a version number"
+# An exact version is outside mise's age window by its docs, the variable makes sure for a release of the last day.
+MISE_MINIMUM_RELEASE_AGE=0s mise install --quiet "oh-my-pi@$version" || fail "mise could not install omp $version"
+omp=$(mise which --tool "oh-my-pi@$version" omp) || fail "mise has no omp executable for omp $version"
+reported=$("$omp" --version)
+echo "omp: $omp, $reported"
+[[ $reported == "omp/$version" ]] || fail "$omp reports $reported, not omp/$version"
 rpc '{"id":"1","type":"get_state"}' '{"id":"2","type":"get_available_commands"}'
 has '"command":"get_state","success":true' "omp did not answer get_state"
 grep -qxF 'omp-command-aliases: missing: none' "$work/err" ||
