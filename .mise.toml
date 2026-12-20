@@ -4,3 +4,4 @@ node = "26.13.1"
 [tasks]
 test = "node --test test/*.test.ts"
 publish = "scripts/publish.sh"
+github-release = "scripts/github-release.sh"
