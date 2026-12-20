@@ -5,4 +5,10 @@ node = "26.13.1"
 test = "node --test test/*.test.ts"
 publish = "scripts/publish.sh"
 github-release = "scripts/github-release.sh"
-check-omp = { description = "Load the extension into the omp on PATH and check that it finds what it uses in omp, reads and registers the aliases and rewrites one", run = "scripts/check-omp.sh" }
+
+[tasks.check-omp]
+description = "Load the extension into the latest omp release and check that it finds what it uses in omp, reads and registers the aliases and rewrites one"
+run = "scripts/check-omp.sh"
+# The newest release, also in the 24 hours in which mise holds a new one back by default: users get it at once.
+# `latest` is the newest installed version when one is, so a fresh machine such as the CI runner tests the newest.
+tools.oh-my-pi = { version = "latest", minimum_release_age = "0s" }

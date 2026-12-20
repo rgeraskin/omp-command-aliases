@@ -16,8 +16,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d  # v5.2.9
       - name: Load the extension into the latest omp
-        run: mise x oh-my-pi@latest -- mise run check-omp
+        # the task installs the newest omp release itself: a `mise x` around it would be lost in the task's own PATH
+        run: mise run check-omp
         env:
-          # mise-action keeps its token to itself. mise asks the GitHub API for omp's release when its versions
-          # host does not answer, and anonymous calls from a shared runner hit the rate limit.
+          # mise-action keeps its token to itself. The task's mise asks the GitHub API for omp's release when its
+          # versions host does not answer, and anonymous calls from a shared runner hit the rate limit.
           GITHUB_TOKEN: ${{ github.token }}

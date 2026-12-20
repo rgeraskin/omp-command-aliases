@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Loads the extension into the omp on PATH in RPC mode, without a model call, and fails unless it loaded, found every
-# part of omp it relies on (src/host.ts), read the aliases from both the global and the project settings, registered
-# them as commands, and an alias sent as a prompt was rewritten to the command it stands for.
+# Loads the extension into the omp on PATH in RPC mode, without a model call. `mise run check-omp` puts the latest omp
+# release there. Fails unless the extension loaded, found every part of omp it relies on (src/host.ts), read the aliases
+# from both the global and the project settings, registered them as commands, and an alias sent as a prompt was
+# rewritten to the command it stands for.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -36,7 +37,7 @@ rpc() {
 		env -i PATH="$PATH" TMPDIR="${TMPDIR:-/tmp}" HOME="$work/home" XDG_CONFIG_HOME="$work/home/.config" \
 			PI_CODING_AGENT_DIR="$work/agent" AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null \
 			ANTHROPIC_API_KEY=placeholder OMP_COMMAND_ALIASES_CHECK=1 \
-			omp --mode rpc --no-ui -e "$root/src/index.ts" >"$work/out" 2>"$work/err" || {
+			"$omp" --mode rpc --no-ui -e "$root/src/index.ts" >"$work/out" 2>"$work/err" || {
 		cat "$work/err" >&2
 		fail "omp exited with an error"
 	}
@@ -49,7 +50,10 @@ rpc() {
 # has TEXT MESSAGE: fails with MESSAGE unless omp's RPC output has TEXT
 has() { grep -qF "$1" "$work/out" || fail "$2"; }
 
-omp --version
+# a mise shim means no omp from the task: it would run whatever omp mise or PATH falls back to, if any
+omp=$(command -v omp) || fail "no omp on PATH: run this as mise run check-omp"
+case $omp in */shims/omp) fail "omp on PATH is the mise shim $omp: run this as mise run check-omp" ;; esac
+echo "omp: $omp, $("$omp" --version)"
 rpc '{"id":"1","type":"get_state"}' '{"id":"2","type":"get_available_commands"}'
 has '"command":"get_state","success":true' "omp did not answer get_state"
 grep -qxF 'omp-command-aliases: missing: none' "$work/err" ||
