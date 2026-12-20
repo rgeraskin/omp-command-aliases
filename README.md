@@ -66,7 +66,7 @@ A project adds or overrides aliases in its own `.omp/config.yml`. omp merges the
 - An alias named after a built-in command replaces it. `clear: new` turns `/clear` into `/new`. The menu keeps the built-in's own row and description.
 - An alias whose target is empty, only a slash or not a string is ignored.
 - In `omp -p` and in ACP sessions nothing rewrites the input, so an alias does not run its target there.
-- The extension uses parts of omp that omp does not document for extensions. When an omp update changes one of them, omp still starts, and a warning says what stopped working and where to report it.
+- The extension uses parts of omp that omp does not document for extensions. When an omp update changes one of them, omp still starts, and a warning says what stopped working and where to report it. A weekly job loads the extension into the latest omp release, so such a change can be found before you run into it.
 
 ## Development
 

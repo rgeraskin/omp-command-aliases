@@ -5,3 +5,4 @@ node = "26.13.1"
 test = "node --test test/*.test.ts"
 publish = "scripts/publish.sh"
 github-release = "scripts/github-release.sh"
+check-omp = { description = "Load the extension into the omp on PATH and check that it finds what it uses in omp, reads and registers the aliases and rewrites one", run = "scripts/check-omp.sh" }

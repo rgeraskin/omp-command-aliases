@@ -54,6 +54,9 @@ Checked on omp 19.8.4 in a terminal, on omp's source at `main` and at the tag `v
 - omp awaits an extension's factory (`await factory(api)` in `runExtensionFactory`, `extensibility/extensions/loader.ts:523`). A session and the install check both load through `loadExtensions`, so both wait for an async factory.
 - omp resolves an extension's `@oh-my-pi/...` imports by rewriting the literal specifiers in its source (`rewriteLegacyExtensionSource` in `extensibility/plugins/legacy-pi-compat.ts`). A dynamic `import()` with a literal specifier is rewritten too. With the specifier in a variable the import failed for all three modules. A literal specifier that names no module makes only that `import()` reject, the extension still loads.
 - None of `config/registry`, `config/settings` and `slash-commands/builtin-registry` is documented for extensions, so another omp version may move or rename them or their exports.
+- In RPC mode (`omp --mode rpc --no-ui`) omp does not start without a model credential: with none it prints "No default model selected" and exits. A placeholder `ANTHROPIC_API_KEY` is enough for requests that make no model call.
+- The RPC request `get_available_commands` lists the commands without a model call (`modes/rpc/rpc-mode.ts:2819`). The list comes from `buildAvailableSlashCommands` in `slash-commands/available-commands.ts`: the built-ins that have an RPC handler, then the extension commands from `getRegisteredCommands(ACP_BUILTIN_RESERVED_NAMES)` with their description and the source `extension`. An extension command named after a built-in is not among them.
+- An RPC `prompt` goes to the `input` hook with the source `rpc` (`modes/rpc/rpc-mode.ts:2281`), then to the built-in commands that have an RPC handler (`executeAcpBuiltinSlashCommand`, `rpc-mode.ts:2320`), and only after that to `session.prompt`, which runs an extension command before anything reaches the model (`session/agent-session.ts:11434`). `/tools` is such a built-in (`slash-commands/builtin-session.ts:716`): it writes the tool list as a `command_output` event, and the response carries `agentInvoked: false`.
 
 ## Approaches considered
 
@@ -119,14 +122,26 @@ What is missing is reported once, on `session_start`, with `ctx.ui.notify` when 
 
 Without the built-in names the extension registers every alias rather than none. omp skips a name it reserves and writes that to its log, nothing to the screen, so the menu stays as it is and the other aliases keep their rows.
 
+Failing soft means a user sees one warning and omp goes on, so an omp update that changes a part reaches the repository only through a report. The `omp-compat` workflow is the earlier signal: every Monday and on demand it installs the latest omp release through mise and runs `mise run check-omp`. The check starts omp in RPC mode with the extension, a global and a project `config.yml` and `OMP_COMMAND_ALIASES_CHECK=1`, and fails unless:
+
+- the extension loads without an `extension_error` and omp answers `get_state`,
+- the extension prints that no part is missing, that it read the global aliases with the project's added and repointed, and that it registered all of them but the one named after a built-in,
+- `get_available_commands` lists the aliases with their `Alias for /…` descriptions and leaves out the built-in-named one,
+- the prompt `/t`, an alias for `/tools`, comes back as the tool list with `agentInvoked: false`.
+
+The prompt goes out in a second omp run, only after the first has shown that `/t` is read and registered. If omp stopped rewriting it, the extension's own `/t` command would answer, so no request reaches a model either way. omp gets `PATH`, `TMPDIR`, a placeholder `ANTHROPIC_API_KEY` and the check's own variables, nothing else from the environment, and an empty home and agent directory, so it cannot pick a real provider.
+
+In a public repository GitHub disables scheduled workflows when the repository has had no activity for 60 days ([Disabling and enabling a workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows), [the `schedule` event](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)). The docs do not say what counts as activity. A disabled `omp-compat` does not run on Mondays, and the docs do not say that later activity turns it back on. It is enabled again with **Enable workflow** on the workflow's page under Actions, or with `gh workflow enable omp-compat.yml`, and it runs on demand with `gh workflow run omp-compat.yml`. Notifications of a scheduled run go to whoever last changed its cron line.
+
 ### Code
 
 - `src/aliases.ts`: pure functions without omp imports. `expandAlias(text, aliases)` rewrites the input, `aliasCommands(aliases, reserved)` lists the aliases to register as commands.
-- `src/host.ts`: pure functions without omp imports. `loadHost(imports, id)` loads the omp modules through the imports it is given and reports the parts that are missing, `readAliases` reads the setting without throwing, `warningText` builds the warning.
-- `src/index.ts`: the omp extension. Registers the handlers, loads the omp modules through `loadHost`, registers the alias commands, reads the setting and rewrites in `input`, and shows the warning. While settings are not initialized, as in the install check, it registers no alias commands.
+- `src/host.ts`: pure functions without omp imports. `loadHost(imports, id)` loads the omp modules through the imports it is given and reports the parts that are missing, `readAliases` reads the setting without throwing, `warningText` builds the warning, and `checkText` the lines `scripts/check-omp.sh` looks for.
+- `src/index.ts`: the omp extension. Registers the handlers, loads the omp modules through `loadHost`, registers the alias commands, reads the setting and rewrites in `input`, and shows the warning. While settings are not initialized, as in the install check, it registers no alias commands. With `OMP_COMMAND_ALIASES_CHECK` set it writes `checkText` to stderr once the factory is done, and without it nothing.
 - `package.json`: what omp needs to load the package, `name`, `version` and `omp.extensions`, and what the npm package needs: `files` with the three source files, and `repository` with the exact GitHub URL, which trusted publishing requires to match the repository.
 - `scripts/publish.sh`: the `publish` task. It publishes the version in `package.json` unless npm already has it. Only npm's E404 counts as not published, any other failure stops the release.
 - `scripts/github-release.sh`: the `github-release` task, the same script as in the sibling extension omp-claude-permissions. It takes the lines under `## [<version>]` of `CHANGELOG.md` up to the next version heading or the link definitions, fails when there are none, and runs `gh release create v<version> --verify-tag` with them as the notes. A release that already exists is left alone, so the job can run again. Only gh's "release not found" counts as no release yet. `--dry-run` prints the notes and the command and does not call GitHub.
+- `scripts/check-omp.sh`: the `check-omp` task, which loads the extension into the omp on PATH as "When omp changes" describes. `.github/workflows/omp-compat.yml` runs it with the latest omp release. The token it passes is for mise: `jdx/mise-action` keeps its own token to itself, and mise calls the GitHub API for omp's release when its versions host does not answer, where an anonymous call from a shared runner can hit the rate limit (mise's "GitHub, GitLab, and Forgejo tokens" page).
 
 ### How it ships
 
@@ -138,7 +153,7 @@ The first version, 0.1.0, was published by hand with `npm login` and `mise run p
 
 ## Verification
 
-- `mise run test`: 30 tests, 18 on `src/aliases.ts` and 12 on `src/host.ts`, which fake a missing module, a missing export and a wrong shape. `actionlint`, with `shellcheck` on the path, finds nothing in the two workflows, and `shellcheck` finds nothing in `scripts/publish.sh`.
+- `mise run test`: 31 tests, 18 on `src/aliases.ts` and 13 on `src/host.ts`, which fake a missing module, a missing export and a wrong shape, and check the lines of `checkText`. `actionlint`, with `shellcheck` on the path, finds nothing in the three workflows, and `shellcheck` finds nothing in the scripts.
 - `npm pack --dry-run` lists LICENSE, README.md, package.json, src/aliases.ts, src/host.ts and src/index.ts. `mise run publish -- --dry-run` for 0.1.1 printed "omp-command-aliases@0.1.1 is not on npm yet, publishing." and ended with `+ omp-command-aliases@0.1.1` from the dry run. The same script for 0.1.0 printed that it skips the publish.
 - `mise run github-release -- --dry-run` printed the `### Changed` section of 0.1.1 and the `gh release create v0.1.1 --title v0.1.1 --notes-file … --verify-tag` command. Run with `--dry-run` from worktrees of the tags, it printed "### Added" and "- Initial release." for `v0.1.0`, and the 0.1.1 section for `v0.1.1`. `shellcheck` finds nothing in the script.
 - `scripts/publish.sh --dry-run`, run against a scratch `package.json` each time: for a version that is on npm it printed that it skips the publish and exited 0. For a missing version of an existing package and for a package that does not exist, `npm view` failed with E404 and the script went on to `npm publish --dry-run`. With the registry pointed at a closed local port it printed npm's connection error and "failed with something other than a 404, not publishing", and exited 1.
@@ -161,16 +176,19 @@ The first version, 0.1.0, was published by hand with `npm login` and `mise run p
 - With the trusted publisher set up on npmjs.com, the release run of the tag `v0.1.1` passed the tests and the tag check, published without a token, and logged "Signed provenance statement with source and build information from GitHub Actions" and "+ omp-command-aliases@0.1.1". The registry showed 0.1.1 about a minute later, with `latest` on it.
 - Before 0.1.1, in fresh scratch profiles, `omp install omp-command-aliases` (0.1.0 from npm) and `omp install 'github:rgeraskin/omp-command-aliases#v0.1.0'` both printed "✓ Installed omp-command-aliases@0.1.0". The npm copy held LICENSE, README.md, package.json and `src`, the GitHub copy the whole repository tree, and `src` was identical to the repository in both. In a terminal with the npm copy and `a: annotate`, typing `/a` showed the row `a  Alias for /annotate` on top of the menu, Enter opened the annotate source picker, and `/a "note"` opened the Annotate Text overlay.
 - In a user profile, the linked clone was uninstalled and the package installed from npm. `omp plugin upgrade omp-command-aliases` then printed "Upgraded omp-command-aliases from 0.1.0 to 0.1.1", the installed `src` was identical to the repository, and `omp plugin doctor` reported no warnings or errors.
+- `mise run check-omp` passed with omp 19.8.4, the latest release on 2026-12-20. The extension printed "missing: none", the aliases `{"both":"context","g":"annotate","model":"tools","p":"/export","t":"tools"}` and the commands `both, g, p, t`, `get_available_commands` listed `g`, `p` and `both` with their descriptions and no `model` alias, and `/t` came back as the tool list with `agentInvoked: false`.
+- In a scratch copy with the `config/registry` specifier changed, the check printed "missing: registry", "aliases read: none" and "commands: none", then "the extension misses a part of omp it relies on, or printed no check lines", and failed. In a copy whose `input` hook rewrote nothing, the first run passed and the prompt check failed with "omp did not run /t without a model": omp answered `/t` with the extension's own command, a plain success with no `agentInvoked` and no model events.
 
 ## Not verified
 
-- The `github-release` job in CI and a real `gh release create`. It first runs on the next tag. The releases for `v0.1.0` and `v0.1.1` do not exist yet, and creating them needs a run without `--dry-run`.
+- The `github-release` job in CI. It first runs on the next tag. The releases for `v0.1.0` and `v0.1.1` were created by hand, outside CI.
 - omp started in a terminal with the 0.1.1 package from npm. The terminal checks of the fail-soft change ran on a local tarball before the version bump.
 - 0.1.1 installed from GitHub by its tag, an install that follows `master`, and `omp plugin upgrade` of a Git install.
-- A missing `pi.registerCommand` and a missing settings registry in a real omp. The pure part is tested for the registry, `index.ts` for `registerCommand` is not.
-- RPC, `omp -p` and ACP sessions, so also the handler's warning there.
+- A missing `pi.registerCommand` in a real omp, and `index.ts` for it is not tested. A missing settings registry ran in a real omp only through `check-omp`.
+- The `omp-compat` workflow in CI. It runs only once it is on GitHub. That mise there needs the token, and how GitHub counts activity for the 60 days, are taken from their docs and not tried.
+- `omp -p` and ACP sessions, so also the handler's warning there. RPC is covered by `check-omp` only. There the extension's own command produced no event on stdout, so its warning was not seen.
 - The factory running again for a session bound in the same thread, such as a clone. `lookup` before `register` guards the setting, and nothing here exercised it.
-- omp versions other than 19.8.4.
+- omp versions other than 19.8.4. `check-omp` tries the latest release each week from now on.
 
 ## Calls made along the way
 

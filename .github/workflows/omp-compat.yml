@@ -1,0 +1,23 @@
+# The extension uses parts of omp that omp does not document for extensions (src/host.ts). When an omp update changes
+# one, the extension fails soft and a user sees only one warning, so once a week, and on demand, this loads the
+# extension into the latest omp release and checks that it still finds them, reads and registers the aliases and
+# rewrites one. Actions are pinned by commit (the version in the comment).
+name: omp-compat
+on:
+  schedule:
+    - cron: "37 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: jdx/mise-action@236a21c3b91f5db6d4e174b348674a0f0caac06d  # v5.2.9
+      - name: Load the extension into the latest omp
+        run: mise x oh-my-pi@latest -- mise run check-omp
+        env:
+          # mise-action keeps its token to itself. mise asks the GitHub API for omp's release when its versions
+          # host does not answer, and anonymous calls from a shared runner hit the rate limit.
+          GITHUB_TOKEN: ${{ github.token }}

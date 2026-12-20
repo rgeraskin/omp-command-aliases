@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ISSUES, loadHost, readAliases, warningText, type Imports } from "../src/host.ts";
+import { checkText, ISSUES, loadHost, readAliases, warningText, type Imports } from "../src/host.ts";
 
 function fakeSetting(value: unknown = { a: "annotate" }) {
 	return { get: () => value };
@@ -113,5 +113,26 @@ test("warns that aliases still work when only the built-in names are missing", (
 	assert.equal(
 		warningText(["reserved"]),
 		`omp-command-aliases: this omp version changed the list of built-in commands, which the extension relies on, but aliases still work. Please report it at ${ISSUES}.`,
+	);
+});
+
+test("reports for the omp check what is missing, the aliases read sorted by name and the commands registered", () => {
+	assert.equal(
+		checkText([], { t: "tools", both: "context", g: "annotate" }, ["t", "both", "g"]),
+		[
+			"omp-command-aliases: missing: none",
+			'omp-command-aliases: aliases read: {"both":"context","g":"annotate","t":"tools"}',
+			"omp-command-aliases: commands: both, g, t",
+			"",
+		].join("\n"),
+	);
+	assert.equal(
+		checkText(["registry", "reserved"], undefined, []),
+		[
+			"omp-command-aliases: missing: registry, reserved",
+			"omp-command-aliases: aliases read: none",
+			"omp-command-aliases: commands: none",
+			"",
+		].join("\n"),
 	);
 });

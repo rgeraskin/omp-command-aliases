@@ -1,7 +1,7 @@
 // omp extension: slash command aliases from the `commandAliases` setting. README.md has the configuration.
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
 import { aliasCommands, expandAlias } from "./aliases.ts";
-import { type AliasSetting, type Part, loadHost, readAliases, warningText } from "./host.ts";
+import { type Aliases, type AliasSetting, checkText, type Part, loadHost, readAliases, warningText } from "./host.ts";
 
 const SETTING = "commandAliases";
 
@@ -49,29 +49,36 @@ export default async function commandAliases(pi: ExtensionAPI) {
 	);
 	missing.push(...host.missing);
 	setting = host.setting;
-	// `omp install` runs this factory before omp's settings exist: there are no aliases to list then
-	if (!setting || !host.settingsReady()) return;
-	if (typeof pi.registerCommand !== "function") {
-		missing.push("registerCommand");
-		return;
-	}
 
 	// A registered alias is listed in the `/` menu, so Enter on a bare alias submits it as typed and the input hook
 	// rewrites it. Built-in names are left out, and when this omp no longer exports them omp skips those names itself.
 	// Aliases added later are listed after a restart.
-	const aliases = readAliases(setting, settingsScope);
-	if (!aliases) {
-		setting = undefined;
-		missing.push("settingsRead");
-		return;
-	}
-	for (const { name, target } of aliasCommands(aliases, host.reserved ?? new Set())) {
-		pi.registerCommand(name, {
-			description: `Alias for /${target}`,
-			// reached only where the input hook did not rewrite: omp -p, ACP, or an alias removed while omp runs
-			handler: async (_args, ctx) => {
-				ctx.ui.notify(`/${name} was not expanded: aliases expand in a terminal session, while they are in ${SETTING}.`, "warning");
-			},
-		});
-	}
+	const listAliases = (): { aliases?: Aliases; commands: string[] } => {
+		// `omp install` runs this factory before omp's settings exist: there are no aliases to list then
+		if (!setting || !host.settingsReady()) return { commands: [] };
+		const aliases = readAliases(setting, settingsScope);
+		if (!aliases) {
+			setting = undefined;
+			missing.push("settingsRead");
+			return { commands: [] };
+		}
+		if (typeof pi.registerCommand !== "function") {
+			missing.push("registerCommand");
+			return { aliases, commands: [] };
+		}
+		const commands = aliasCommands(aliases, host.reserved ?? new Set());
+		for (const { name, target } of commands) {
+			pi.registerCommand(name, {
+				description: `Alias for /${target}`,
+				// reached only where the input hook did not rewrite: omp -p, ACP, or an alias removed while omp runs
+				handler: async (_args, ctx) => {
+					ctx.ui.notify(`/${name} was not expanded: aliases expand in a terminal session, while they are in ${SETTING}.`, "warning");
+				},
+			});
+		}
+		return { aliases, commands: commands.map(command => command.name) };
+	};
+	const listed = listAliases();
+	// for scripts/check-omp.sh, which runs this extension in the latest omp release
+	if (process.env.OMP_COMMAND_ALIASES_CHECK) process.stderr.write(checkText(missing, listed.aliases, listed.commands));
 }

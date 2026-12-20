@@ -96,3 +96,15 @@ export function warningText(missing: readonly Part[]): string {
 			: "but aliases still work";
 	return `omp-command-aliases: this omp version changed ${what}, which the extension relies on, ${effect}. Please report it at ${ISSUES}.`;
 }
+
+/** What `scripts/check-omp.sh` looks for: the parts missing in this omp, the aliases read and the commands registered. */
+export function checkText(missing: readonly Part[], aliases: Aliases | undefined, commands: readonly string[]): string {
+	const sorted = aliases && JSON.stringify(Object.fromEntries(Object.entries(aliases).sort(([a], [b]) => (a < b ? -1 : 1))));
+	return [
+		`missing: ${missing.join(", ") || "none"}`,
+		`aliases read: ${sorted ?? "none"}`,
+		`commands: ${[...commands].sort().join(", ") || "none"}`,
+	]
+		.map(line => `omp-command-aliases: ${line}\n`)
+		.join("");
+}
