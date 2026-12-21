@@ -1,6 +1,6 @@
 // omp extension: slash command aliases from the `commandAliases` setting. README.md has the configuration.
 import type { ExtensionAPI, ExtensionContext } from "@oh-my-pi/pi-coding-agent";
-import { aliasCommands, expandAlias } from "./aliases.ts";
+import { aliasCommands, expandAlias, expandBareAlias } from "./aliases.ts";
 import { type Aliases, type AliasSetting, checkText, type Part, loadHost, readAliases, warningText } from "./host.ts";
 
 const SETTING = "commandAliases";
@@ -22,7 +22,29 @@ export default async function commandAliases(pi: ExtensionAPI) {
 	const settingsScope = () => pi.pi.settings;
 
 	// registered before anything is loaded, so the hook is there whatever the imports do
-	pi.on("session_start", (_event, ctx) => warn(ctx));
+	pi.on("session_start", (_event, ctx) => {
+		warn(ctx);
+		// omp emits `session_start` once per terminal and not again on `/new`, so the handler is added once
+		const composer = ctx.ui.composer;
+		if (!composer) return;
+		composer.addKeyHandler(key => {
+			try {
+				if (key.id !== "space") return false;
+				// in Vim's other modes Space moves the caret and must leave the input alone
+				const vim = composer.vimState().mode;
+				if (vim !== null && vim !== "insert") return false;
+				const aliases = setting ? readAliases(setting, settingsScope) : undefined;
+				const expanded = aliases ? expandBareAlias(ctx.ui.getEditorText(), aliases) : undefined;
+				if (expanded === undefined) return false;
+				// false hands the key back: omp types the Space and then offers the target's own arguments
+				ctx.ui.setEditorText(expanded);
+				return false;
+			} catch {
+				// omp calls a key handler with no catch, so a throw here would end omp
+				return false;
+			}
+		});
+	});
 	pi.on("input", (event, ctx) => {
 		if (!setting) return undefined;
 		// read on every input: omp caches the value per settings revision, so edits apply at once

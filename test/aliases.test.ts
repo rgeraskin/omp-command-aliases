@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aliasCommands, expandAlias } from "../src/aliases.ts";
+import { aliasCommands, expandAlias, expandBareAlias } from "../src/aliases.ts";
 
 const aliases = { a: "annotate", ex: "export --themes" };
 
@@ -55,6 +55,41 @@ test("keeps the lines typed after the alias", () => {
 
 test("does not expand an alias that points at another alias", () => {
 	assert.equal(expandAlias("/x", { x: "a", a: "annotate" }), "/a");
+});
+
+test("expands a draft that is the alias alone, for the Space typed after it", () => {
+	assert.equal(expandBareAlias("/a", aliases), "/annotate");
+	assert.equal(expandBareAlias("/ex", aliases), "/export --themes");
+});
+
+test("leaves a draft that holds anything besides the alias", () => {
+	assert.equal(expandBareAlias("/a last", aliases), undefined);
+	assert.equal(expandBareAlias("look at /a", aliases), undefined);
+	assert.equal(expandBareAlias(" /a", aliases), undefined);
+	assert.equal(expandBareAlias("/a\n", aliases), undefined);
+});
+
+test("leaves a draft that is no alias", () => {
+	assert.equal(expandBareAlias("two words", aliases), undefined);
+	assert.equal(expandBareAlias("", aliases), undefined);
+	assert.equal(expandBareAlias("/ab", aliases), undefined);
+	assert.equal(expandBareAlias("/a", {}), undefined);
+	assert.equal(expandBareAlias("/a", { a: "" }), undefined);
+});
+
+test("reads the key and the target as the input hook does", () => {
+	assert.equal(expandBareAlias("/a", { "/a": "annotate" }), "/annotate");
+	assert.equal(expandBareAlias("/a", { a: "/annotate" }), "/annotate");
+});
+
+test("expands the alias that was typed, not one it starts with", () => {
+	assert.equal(expandBareAlias("/an", { a: "annotate", an: "review" }), "/review");
+	assert.equal(expandBareAlias("/a", { a: "annotate", an: "review" }), "/annotate");
+});
+
+test("leaves an alias whose target Enter would expand a second time", () => {
+	assert.equal(expandBareAlias("/export", { export: "export --themes" }), undefined);
+	assert.equal(expandBareAlias("/x", { x: "a", a: "annotate" }), undefined);
 });
 
 test("lists every alias as a command with its target", () => {

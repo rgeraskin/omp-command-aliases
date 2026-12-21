@@ -17,6 +17,15 @@ export function expandAlias(text: string, aliases: Aliases): string {
 	return match && target ? `/${target}${match[2]}` : text;
 }
 
+/** `/alias` and nothing else becomes `/target` for the Space typed after it, else there is nothing to expand to, also for an alias whose target Enter would expand again. */
+export function expandBareAlias(text: string, aliases: Aliases): string | undefined {
+	// omp replaces the whole input and puts the caret at its end, so anything with whitespace in it is left alone.
+	if (/\s/.test(text)) return undefined;
+	const expanded = expandAlias(text, aliases);
+	// Enter reads the input again, so a target that is itself an alias would be rewritten twice
+	return expanded === text || expandAlias(expanded, aliases) !== expanded ? undefined : expanded;
+}
+
 /** The aliases to register as commands, each under its plain name, without the names in `reserved`. */
 export function aliasCommands(aliases: Aliases, reserved: ReadonlySet<string>): { name: string; target: string }[] {
 	const names = new Set(Object.keys(aliases).map(key => key.replace(/^\//, "")));

@@ -14,6 +14,7 @@ Goals
 - No second config file and no command of its own to manage aliases.
 - Installed with `omp install`, from npm by its short name or from GitHub pinned to a tag, the same code either way.
 - The real package owns its name on npm, so nobody else can publish a look-alike under it.
+- A bare alias expands in the input on Space, so omp's own completion for the target works from there.
 
 Non-goals
 
@@ -27,7 +28,7 @@ Anti-goals
 
 ## What omp offers an extension
 
-Checked on omp 19.8.4 in a terminal, on omp's source at `main` and at the tag `v19.8.4`, and in its documentation at that tag (2026-12-19 and 2026-12-20).
+Checked on omp 19.8.4 in a terminal, on omp's source at `main` and at the tag `v19.8.4`, and in its documentation at that tag (2026-12-19 and 2026-12-20). The composer hooks were checked on omp 19.8.6, in a terminal and in omp's source at the tag `v19.8.6` and in its `docs/extensions.md` there (2026-12-20 and 2026-12-21). omp 19.4.2 was run in a terminal on 2026-12-21, see the bullet on `ctx.ui.composer.vimState` below.
 
 - omp looks up its built-in commands before a prompt reaches the session. A command file never takes a built-in's name, and its body is a prompt for the model, whatever slash command it names.
 - `pi.sendUserMessage` submits text without command dispatch, so an extension command cannot forward to a built-in one.
@@ -57,6 +58,14 @@ Checked on omp 19.8.4 in a terminal, on omp's source at `main` and at the tag `v
 - In RPC mode (`omp --mode rpc --no-ui`) omp does not start without a model credential: with none it prints "No default model selected" and exits. A placeholder `ANTHROPIC_API_KEY` is enough for requests that make no model call.
 - The RPC request `get_available_commands` lists the commands without a model call (`modes/rpc/rpc-mode.ts:2819`). The list comes from `buildAvailableSlashCommands` in `slash-commands/available-commands.ts`: the built-ins that have an RPC handler, then the extension commands from `getRegisteredCommands(ACP_BUILTIN_RESERVED_NAMES)` with their description and the source `extension`. An extension command named after a built-in is not among them.
 - An RPC `prompt` goes to the `input` hook with the source `rpc` (`modes/rpc/rpc-mode.ts:2281`), then to the built-in commands that have an RPC handler (`executeAcpBuiltinSlashCommand`, `rpc-mode.ts:2320`), and only after that to `session.prompt`, which runs an extension command before anything reaches the model (`session/agent-session.ts:11434`). `/tools` is such a built-in (`slash-commands/builtin-session.ts:716`): it writes the tool list as a `command_output` event, and the response carries `agentInvoked: false`.
+- `ctx.ui.composer` holds the composer hooks, absent outside the interactive UI. That is by omp's documentation, `docs/extensions.md` under "Composer hooks" at the tag `v19.8.6`, and by omp's type definitions at that tag. By omp's source, `addKeyHandler` is consulted for every key before omp's own bindings, `true` takes the key and `false` hands it on, so the character is typed and omp's completion runs as after any edit (`ui/composer/composer.tsx`, `#onKey` and `#afterEdit`). Run on omp 19.8.6, a Space handed back was typed, and after an expansion omp listed the arguments of the command.
+- omp calls a composer key handler with no catch (`#onKey` in `ui/composer/composer.tsx`, `modes/controllers/extension-ui-controller.ts`), so a throw inside the handler ends omp. Run on omp 19.8.6, with `vimState` renamed in a copy of the extension's `src` so that the handler threw on every Space: the first Space ended omp with exit status 1. Its crash screen printed an "Uncaught Exception" line and a `[Recovery]` line with an `omp --resume` command, omp's log held an "Uncaught exception" error whose first frame names the handler, and a `draft.txt` was in the session directory.
+- `ctx.ui.composer.vimState` does not exist in omp 19.4.2 and exists from 19.4.3, by omp's changelog. Run on 2026-12-21 by the re-review of Task 2, in a terminal under tmux on the release binary of 19.4.2, whose SHA-256 matched omp's `SHA256SUMS.txt`: the handler without its `try` ended omp at the first Space with "composer.vimState is not a function" and exit status 1, with it `hi`, Space and `there` left `hi there` in the input, and `/a` with Space stayed `/a`, with no warning and no log line.
+- By omp's source, `ctx.ui.setEditorText(text)` replaces the input and puts the caret at its end, and it closes an open completion and runs none itself (`Composer.setText`). There is no call that reads or moves the caret.
+- `session_start` is emitted once per terminal session and not again for `/new` (`modes/controllers/extension-ui-controller.ts`). Run on omp 19.8.6 with a throwaway extension that reported both: the event came once per terminal and not after `/new`, and after `/new` the key handler saw one Space once.
+- `pi.registerShortcut` cannot serve: by omp's source a bound chord is taken before it is typed and the handler's result is not read (`modes/controllers/input-controller.ts`), and Space is the default key of push-to-talk (`config/keybindings/app-keybindings.ts`).
+- With speech-to-text on (`stt.enabled`), Space is typed by the push-to-talk gesture before any key handler sees it, unless a completion is open (`config/keybindings/space-hold.ts`, by omp's source). Run on omp 19.8.6, with the `/` menu closed the input read `/a` after Space and nothing expanded, and with the menu open it read `/annotate`.
+- In Vim mode a key handler sees the keys of every mode, and `ctx.ui.composer.vimState().mode` tells which. Run on omp 19.8.6: a throwaway extension whose handler had no check for the Vim mode saw Space in normal mode and expanded `/a`. The handler with the check left `/a` alone in normal mode, and Space expanded `/a` in insert mode.
 
 ## Approaches considered
 
@@ -69,8 +78,11 @@ Checked on omp 19.8.4 in a terminal, on omp's source at `main` and at the tag `v
 7. npm with an access token in a repository secret. A long-lived secret that can publish the package.
 8. A single publish by hand to hold the name on npm, left to go stale.
 9. npm through trusted publishing from a tag, plus the same tags on GitHub. Chosen.
+10. `pi.registerShortcut("space")`, which takes every Space before it is typed and cannot hand the key back.
+11. `getArgumentCompletions` on each alias command, which leaves the input showing the alias.
+12. A composer key handler that rewrites a bare alias and hands the Space back. Chosen.
 
-[ADR 0001](adr/0001-aliases-in-omp-settings-listed-as-commands-shipped-on-npm-and-github.md) records 4, 5 and 9 and their alternatives.
+[ADR 0001](adr/0001-aliases-in-omp-settings-listed-as-commands-shipped-on-npm-and-github.md) records 4, 5 and 9 and their alternatives. [ADR 0002](adr/0002-bare-alias-expands-on-space-through-a-composer-key-handler.md) records 12 and its alternatives.
 
 ## Design
 
@@ -100,11 +112,29 @@ Only a slash command at the very start of the input is rewritten. The name ends 
 
 The extension registers the setting when omp loads it. In the `input` hook it reads the aliases with `setting.get`, which omp caches per settings revision, rewrites the text and returns the replacement. omp then dispatches the replacement as if it was typed, built-in commands included. Reading on every input keeps edits live without a listener: a listener on omp's global settings would outlive the session, and the factory runs again for every session bound in the thread.
 
-When omp loads it, the extension also registers every alias as a command with the description "Alias for /target", so the `/` menu lists it. Typing a bare alias highlights its row by exact match, Enter submits it as typed, and the hook rewrites it before omp looks for a command. An alias named after a built-in command is not registered, omp would skip it. Bare, it already wins the menu through the built-in's row, and the hook rewrites it the same way.
+When omp loads it, the extension also registers every alias as a command with the description "Alias for /target", so the `/` menu lists it. Typing a bare alias highlights its row by exact match, Enter submits it as typed, and the hook rewrites it before omp looks for a command. Space after a bare alias expands it in the input instead, see [Space after a bare alias](#space-after-a-bare-alias) below. An alias named after a built-in command is not registered, omp would skip it. Bare, it already wins the menu through the built-in's row, and the hook rewrites it the same way.
 
 The command's handler runs only where the hook did not rewrite: in `omp -p`, in ACP, or for an alias removed while omp runs. It shows a warning that the alias was not expanded and does nothing else.
 
-The menu follows the aliases of the moment omp started. An alias added later works at once with an argument, and bare after a restart.
+The menu follows the aliases of the moment omp started. An alias added later works at once with an argument and with Space after it, and bare on Enter after a restart.
+
+### Space after a bare alias
+
+In `session_start` the extension adds a key handler to omp's composer. For Space, when the input is the alias and nothing else, the handler replaces the input with the target and returns `false`, so omp types the Space and runs its own completion as after any typed character. The handler sits in front of omp's own bindings through a documented hook and replaces no part of the editor, and it reads the aliases on each Space as the `input` hook does, so edits apply at once.
+
+| Input when Space is typed | After Space |
+|---|---|
+| `/a` with `a: annotate` | `/annotate `, and omp lists the arguments of `/annotate` |
+| `/ex` with `ex: export --themes` | `/export --themes ` |
+| `/export` with `export: export --themes` | `/export `, a Space typed as usual, because Enter expands the target |
+| `/a last` | `/a last `, typed as usual |
+| `/ab`, `/zz`, `two words`, ` /a`, `/a` with a second line | a Space typed as usual |
+
+Only an input that is the alias alone expands, because replacing the input moves the caret to its end. An alias whose target's command is an alias itself, as `export` in `export: export --themes`, is left alone too: Enter reads the input again and would expand it a second time, so Space is typed as usual and omp's own completion for the typed command takes over. The extension cannot see the caret or a selection, because omp's `ExtensionUIContext` has no call for either, by omp's source. Run on omp 19.8.6 with a throwaway extension that used the same hook: with the caret moved left inside the alias, Space expanded it and the caret landed at the end. In Vim mode Space expands only in insert mode, in the other modes it moves the caret and leaves the input alone.
+
+The handler's body runs in one `try`, and its `catch` returns `false`. omp calls a composer key handler with no catch, and a throw inside it ends omp. When a call inside the handler throws, the key is given back: Space is typed as usual and nothing reports it, whatever the cause. omp 19.4.2 and older have no `ctx.ui.composer.vimState`, so there the expansion is off that way.
+
+Tab on an alias's row inserts the alias as typed, adds a Space after it that the screen does not show and closes the menu. That Space does not go through the handler, so nothing is expanded and omp offers no arguments. The alias expands once that Space is removed and Space is typed again.
 
 ### When omp changes
 
@@ -115,8 +145,12 @@ The menu follows the aliases of the moment omp started. An alias added later wor
 | `setting.get(pi.pi.settings)` not throwing | No aliases from the first read that fails, at startup or on an input. |
 | `pi.registerCommand` | Aliases work with an argument after them, bare ones are not in the menu. |
 | `BUILTIN_SLASH_COMMAND_RESERVED_NAMES` from `slash-commands/builtin-registry` | Aliases work. Every alias is registered, and omp skips the ones named after a built-in command itself. |
+| `ctx.ui.composer` in `session_start` | No key handler. Aliases work as before the expansion on Space. |
+| No call of the key handler throwing | The handler gives the key back. Space is typed as usual and nothing reports it. |
 
 The three modules are imported dynamically in the factory, and `src/host.ts` checks that each export has the shape the extension uses. The `input` and `session_start` handlers are registered before the imports, so the hook is in place whatever they do. An input the extension cannot rewrite passes unchanged.
+
+The key handler is added in `session_start`, only when the session has `ctx.ui.composer`. Without it nothing is registered, and everything else works as before. The handler's body runs in one `try` and its `catch` returns `false`, because omp calls a composer key handler with no catch and a throw would end omp. When a call inside the handler throws, the handler gives the key back: Space is typed as usual and nothing reports it. omp 19.4.2 and older have no `ctx.ui.composer.vimState`, so there the expansion is off that way.
 
 What is missing is reported once, on `session_start`, with `ctx.ui.notify` when the session has a UI. A read that fails later is reported when it happens, once. The warning names the parts, says what stops working and gives the issues URL, for example: "omp-command-aliases: this omp version changed the settings check, which the extension relies on, so aliases are off. Please report it at https://github.com/rgeraskin/omp-command-aliases/issues."
 
@@ -139,9 +173,9 @@ In a public repository GitHub disables scheduled workflows when the repository h
 
 ### Code
 
-- `src/aliases.ts`: pure functions without omp imports. `expandAlias(text, aliases)` rewrites the input, `aliasCommands(aliases, reserved)` lists the aliases to register as commands.
+- `src/aliases.ts`: pure functions without omp imports. `expandAlias(text, aliases)` rewrites the input, `aliasCommands(aliases, reserved)` lists the aliases to register as commands, and `expandBareAlias(text, aliases)` says what an input that is an alias alone becomes on Space, and nothing for an alias whose target Enter would expand again.
 - `src/host.ts`: pure functions without omp imports. `loadHost(imports, id)` loads the omp modules through the imports it is given and reports the parts that are missing, `readAliases` reads the setting without throwing, `warningText` builds the warning, and `checkText` the lines `scripts/check-omp.sh` looks for.
-- `src/index.ts`: the omp extension. Registers the handlers, loads the omp modules through `loadHost`, registers the alias commands, reads the setting and rewrites in `input`, and shows the warning. While settings are not initialized, as in the install check, it registers no alias commands. With `OMP_COMMAND_ALIASES_CHECK` set it writes `checkText` to stderr once the factory is done, and without it nothing.
+- `src/index.ts`: the omp extension. Registers the handlers, loads the omp modules through `loadHost`, registers the alias commands, reads the setting and rewrites in `input`, adds the composer key handler in `session_start`, and shows the warning. While settings are not initialized, as in the install check, it registers no alias commands. With `OMP_COMMAND_ALIASES_CHECK` set it writes `checkText` to stderr once the factory is done, and without it nothing.
 - `package.json`: what omp needs to load the package, `name`, `version` and `omp.extensions`, and what the npm package needs: `files` with the three source files, and `repository` with the exact GitHub URL, which trusted publishing requires to match the repository.
 - `scripts/publish.sh`: the `publish` task. It publishes the version in `package.json` unless npm already has it. Only npm's E404 counts as not published, any other failure stops the release.
 - `scripts/github-release.sh`: the `github-release` task, the same script as in the sibling extension omp-claude-permissions. It takes the lines under `## [<version>]` of `CHANGELOG.md` up to the next version heading or the link definitions, fails when there are none, and runs `gh release create v<version> --verify-tag` with them as the notes. A release that already exists is left alone, so the job can run again. Only gh's "release not found" counts as no release yet. `--dry-run` prints the notes and the command and does not call GitHub.
@@ -157,7 +191,7 @@ The first version, 0.1.0, was published by hand with `npm login` and `mise run p
 
 ## Verification
 
-- `mise run test`: 31 tests, 18 on `src/aliases.ts` and 13 on `src/host.ts`, which fake a missing module, a missing export and a wrong shape, and check the lines of `checkText`. `actionlint`, with `shellcheck` on the path, finds nothing in the three workflows, and `shellcheck` finds nothing in the scripts.
+- `mise run test`: 37 tests, 24 on `src/aliases.ts` and 13 on `src/host.ts`, which fake a missing module, a missing export and a wrong shape, and check the lines of `checkText`. `actionlint`, with `shellcheck` on the path, finds nothing in the three workflows, and `shellcheck` finds nothing in the scripts.
 - `npm pack --dry-run` lists LICENSE, README.md, package.json, src/aliases.ts, src/host.ts and src/index.ts. `mise run publish -- --dry-run` for 0.1.1 printed "omp-command-aliases@0.1.1 is not on npm yet, publishing." and ended with `+ omp-command-aliases@0.1.1` from the dry run. The same script for 0.1.0 printed that it skips the publish.
 - `mise run github-release -- --dry-run` printed the `### Changed` section of 0.1.1 and the `gh release create v0.1.1 --title v0.1.1 --notes-file … --verify-tag` command. Run with `--dry-run` from worktrees of the tags, it printed "### Added" and "- Initial release." for `v0.1.0`, and the 0.1.1 section for `v0.1.1`. `shellcheck` finds nothing in the script.
 - `scripts/publish.sh --dry-run`, run against a scratch `package.json` each time: for a version that is on npm it printed that it skips the publish and exited 0. For a missing version of an existing package and for a package that does not exist, `npm view` failed with E404 and the script went on to `npm publish --dry-run`. With the registry pointed at a closed local port it printed npm's connection error and "failed with something other than a 404, not publishing", and exited 1.
@@ -184,6 +218,28 @@ The first version, 0.1.0, was published by hand with `npm login` and `mise run p
 - The first `omp-compat` run on GitHub failed with "No version is set for shim: omp" when the workflow ran `mise x oh-my-pi@latest -- mise run check-omp`. The same command failed the same way here once Homebrew's omp was off PATH: the local pass above had run Homebrew's omp. Inside a nested `mise exec`, `omp` was the shim, while the `mise x` around it had the install. The next version named omp in the task's `tools` and passed on GitHub with omp 19.8.4, but it relied on mise's `latest`, which the check no longer uses. On 2026-12-20 at 03:17 UTC `mise latest oh-my-pi` still answered 19.8.2 and hid two newer releases.
 - With the version resolved by the check, `mise run check-omp` without Homebrew's omp on PATH printed "omp version: 19.8.4, from the latest release on GitHub, v19.8.4" and "omp: …/installs/oh-my-pi/19.8.4/omp, omp/19.8.4", and passed, without a token and with one. With empty mise data, cache and global configuration it downloaded 19.8.4 and passed, at 03:46 UTC on 2026-12-20, inside mise's 24-hour window for that release. `GITHUB_TOKEN=bad` stopped at "curl: (56) The requested URL returned error: 401" and "could not get the latest omp release from GitHub", and a scratch copy that asks for a repository that does not exist stopped the same way with 404. `OMP_VERSION=19.8.4` ran that version, `OMP_VERSION=0.0.0` stopped at "mise could not install omp 0.0.0", and `OMP_VERSION=latest` at "omp version latest is not a version number".
 - In a scratch copy with the `config/registry` specifier changed, the check printed "missing: registry", "aliases read: none" and "commands: none", then "the extension misses a part of omp it relies on, or printed no check lines", and failed. In a copy whose `input` hook rewrote nothing, the first run passed and the prompt check failed with "omp did not run /t without a model": omp answered `/t` with the extension's own command, a plain success with no `agentInvoked` and no model events.
+- `mise run check-omp` passed with omp 19.8.6, the latest release on 2026-12-20, before and after the key handler got its `try`. It printed "omp version: 19.8.6, from the latest release on GitHub, v19.8.6" and "missing: none". It starts omp in RPC mode, without a terminal, so it does not run the handler.
+- The expansion on Space ran on omp 19.8.6 in a terminal under tmux on 2026-12-20, with an empty home and agent directory, a placeholder `ANTHROPIC_API_KEY` and nothing else from the environment. omp loaded the extension with `-e` from the working tree. No model was called, and in the implementer's runs Enter was pressed for `/new` only. The config held `a: annotate` and `ex: export --themes`.
+- a. `/a`, then Space: the input read `/annotate` and omp listed the arguments of `/annotate`: `last`, `session`, `code-review`, `<file path>` and `"prompt text"`.
+- b. BSpace: `/annotate` stayed and omp's command list replaced the argument rows.
+- c. `two words`: typed as usual.
+- d. `/ex`, then Space: `/export --themes`, with no menu under it.
+- e. `/zz`, then Space: the input read `/zz` and nothing else.
+- f. `/ab`, then Space: `/ab`. It starts with the alias `a` and was not expanded.
+- g. `/a last`, then Space: `/annotate last`. The first Space expanded `/a`, the second changed nothing.
+- h. `/new`, Enter, then `/a` and Space: `/annotate` and the argument rows, as in a.
+- i. In Vim mode, `i`, `/a`, then Space: `/annotate` and the argument rows, the status line showing `INSERT`.
+- j. In Vim mode, `/a`, Escape, Escape, then Space: `/a` and `NORMAL` in the status line, nothing expanded.
+- k. With `stt.enabled: true`, `/a`, then Space with the `/` menu open: `/annotate` and the argument rows.
+- l. With `stt.enabled: true`, `/a`, Escape, then Space: the input read `/a` and nothing expanded. Nothing on the screen says that speech-to-text is on, so a control run was added with the config of a to h: the keys of l gave `/annotate` and the argument rows. The `/a` of l comes from speech-to-text with the menu closed.
+- The task review re-ran a, b, c, f, g, i and j on omp 19.8.6 with the committed source on 2026-12-20 and 2026-12-21, and all ended as above. For b the input line was not captured, so b was confirmed by omp's command list in the bottom rows only.
+- Tab on an alias's row, on omp 19.8.6, with no Enter pressed: after `/a`, Tab left `/a` in the input, closed the menu and added a Space after the alias that the screen does not show. One BSpace brought the menu back. The Space that Tab inserts does not go through the handler: nothing was expanded and omp offered no arguments. After the BSpace, Space expanded `/a`.
+- An alias added while omp runs: with `zz: tools` added to the config, `/zz` had no row of its own in the menu, and Space expanded it to `/tools`.
+- An alias removed while omp runs: with `ex` removed from the config, its row stayed in the menu, and Space after `/ex` was typed as usual. The input read `/ex x` after an `x` was typed.
+- The `try` of the handler, red and green, on omp 19.8.6 with `vimState` renamed in a copy of `src`, so that the handler threw on every Space. Without the `try`, the first Space ended omp with exit status 1, as "What omp offers an extension" describes. With it, `hi`, Space, `there` gave `hi there`, omp stayed on, and its logs held no line about an exception. Checks a and j with the fixed source ended as before.
+- omp 19.4.2, run on 2026-12-21 by the re-review of Task 2 in a terminal under tmux on the release binary: without the handler's `try` it ended omp at the first Space, and with it `hi there` was in the input, and `/a` with Space stayed `/a`, with no warning and no log line.
+- omp 19.8.6 in a terminal under tmux on 2026-12-21, with the setup of the runs above and a config of `a: annotate`, `zz: tools` and `export: export --themes`. `/export`, then Space: the input line read `/export [--themes] [path]`, the typed `/export`, not expanded, with omp's usage hint inline after it. `/zz`, then Space: the input read `/tools`. Then Enter, the only one of the run: omp showed its tool list, a table of "Available Tools", and its two logs held no error line. No model was called. omp left one worker daemon, started with omp, whose environment named the scratch agent directory.
+- Cleaning up the terminal runs. omp can leave a worker daemon alive after its terminal closes. Runs with Enter and runs without Enter left one. It was told from other omp's daemons by the scratch agent directory in its environment, read with `ps -E` because `ps eww -p` printed none on 2026-12-21, and killed after the tmux server. The scratch directory was removed, a second time when the first removal failed with "Directory not empty".
 
 ## Not verified
 
@@ -195,7 +251,15 @@ The first version, 0.1.0, was published by hand with `npm login` and `mise run p
 - An answer from GitHub for a draft or a prerelease, which `releases/latest` does not give, and an older omp through `OMP_VERSION`: each omp release is about 300 MB, so only 19.8.4 and a version that does not exist were tried.
 - `omp -p` and ACP sessions, so also the handler's warning there. RPC is covered by `check-omp` only. There the extension's own command produced no event on stdout, so its warning was not seen.
 - The factory running again for a session bound in the same thread, such as a clone. `lookup` before `register` guards the setting, and nothing here exercised it.
-- omp versions other than 19.8.4. `check-omp` tries the latest release each week from now on.
+- The weekly `omp-compat` check runs omp without a terminal and does not exercise the handler, so an omp update that changes the composer hooks is caught only in use.
+- That Space stops expanding when the extension is disabled while omp runs. The extension drops the removal that `addKeyHandler` returns, in `session_start`, and by omp's source at `v19.8.6` the list of what a suspended extension stops contributing (`setSuspendedExtensions` in `extensibility/extensions/runner.ts`) does not name composer hooks, so Space would likely keep expanding. This was read and not run.
+- What the "When omp changes" table leaves out. A composer without `addKeyHandler`: the call sits in `session_start`, outside the handler's `try`, and by omp's source omp's runner catches a throw there and shows an extension error, so omp goes on. A change that throws not at all, such as another key id or another name for insert mode, turns the expansion off in the same silence as a throw. Neither was run.
+- The handler against omp's types. Nothing in the repository typechecks TypeScript, there is no tsconfig and no tsc, so its use of omp's API rests on omp 19.8.6 loading and running it.
+- Whether the `draft.txt` that omp's crash leaves in the session directory holds the typed text.
+- Enter on an alias added while omp runs, which the README says runs the command the menu highlights. The implementer's runs on omp 19.8.6 pressed Enter for `/new`, and once for `/tools` after an expansion.
+- omp versions other than 19.8.4, 19.8.6 and 19.4.2. 19.8.4 ran the checks of the extension's earlier versions, 19.8.6 the expansion on Space and `check-omp`, and 19.4.2 two Space scenarios, with and without the handler's `try`. `check-omp` tries the latest release each week from now on.
+- A draft that holds a chip or an image next to a bare alias. What `setEditorText` does to the attachment was not run.
+- Undo after an expansion, which was not run either.
 
 ## Calls made along the way
 
@@ -208,3 +272,5 @@ The first version, 0.1.0, was published by hand with `npm login` and `mise run p
 7. The package ships on npm through trusted publishing and from the same tags on GitHub. The npm name is held by the real package.
 8. The first version is published by hand, and the workflow skips a version that npm already has.
 9. A part of omp the extension relies on that is gone turns off only what depends on it, with one warning. Without the built-in names every alias is registered, because omp skips the built-in ones itself.
+10. A bare alias expands on Space only when the input is the alias alone, because replacing the input moves the caret to its end.
+11. Space in Vim's other modes leaves the input alone.
